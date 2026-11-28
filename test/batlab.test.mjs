@@ -43,3 +43,20 @@ test('yearCommands: 番号ごとに年、年なし・不正な年は "-"', () =>
   assert.deepEqual(yearCommands([], {}), []);
   assert.deepEqual(yearCommands([5], null), ['5|-']);
 });
+
+test('batLabRec: 上がり方 jm・乱れ nz・怪しい印 sus を通し、無ければ付けない(2026-11-29)', () => {
+  assert.deepEqual(batLabRec(row({ jm: 172, nz: 1, sus: 4 })), { no: 1, dt: '2026-11-28 10:20:30', mah: 54, ir: 117.6, tc: 29.9, why: 'PEAK', jm: 172, nz: 1, sus: 4 });
+  const r = batLabRec(row());
+  assert.equal('jm' in r, false); assert.equal('nz' in r, false); assert.equal('sus' in r, false);
+});
+
+test('susText: 怪しい印の理由', async () => {
+  const { susText } = await import('../batlab.js');
+  assert.equal(susText(0), '');
+  assert.equal(susText(1), '上がり方が大きい');
+  assert.equal(susText(2), '乱れが多い');
+  assert.equal(susText(4), '前回より高い');
+  assert.equal(susText(8), '満充電の直後でない');
+  assert.equal(susText(5), '上がり方が大きい・前回より高い');
+  assert.equal(susText(undefined), '');
+});

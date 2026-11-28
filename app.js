@@ -1,6 +1,6 @@
 // KaedeSystem をスマホから操作するページ。本体の状態を映すだけで、操作できるかは本体が決める
 import { createChargeWatch, chargeEvent } from './notify.js';
-import { BATLAB_URL, BATLAB_YEARS_URL, batLabBodies, batLabToast, yearCommands } from './batlab.js';
+import { BATLAB_URL, BATLAB_YEARS_URL, batLabBodies, batLabToast, yearCommands, susText } from './batlab.js';
 import { LineBuffer, createStore, screenFor, buildCommand, textArgOk, REJECT_TEXT, PHASE, GEARS_X10, TIRE_X10_MIN, TIRE_X10_MAX, speedKmh } from './proto.js';
 import { esc, num, unitListHtml, unitDetailHtml, measResultHtml, measDetailHtml, measLabBody, refCommandText, canResend, queueLabBody, labCodeOf, backfillToast, clockText } from './select.js';
 
@@ -606,6 +606,7 @@ const SCREENS = {
       <label class="row"><span>番号(1〜99)</span><input class="act" inputmode="numeric" data-f="cellNo" placeholder="なし" aria-label="電池の番号"></label>
       <p class="note">本体の A / C でも番号を動かせます(1 の下が「なし」)。決めると満充電(1本)を始めます。</p>
       <button class="btn sub act" data-act="cellGoNone">番号なしで充電(測らず・記録せず)</button>
+      <button class="btn sub act" data-act="cellMeas">測るだけ(充電しない・接触の疑いのあとの測り直し)</button>
       <div class="bottom pair">
         <button class="btn sub act" data-cmd="bat.cancel">キャンセル</button>
         <button class="btn go act" data-act="cellGo">決定して充電</button>
@@ -860,20 +861,20 @@ function cellsBodyHtml() {
     h += `<p class="say">おすすめ No.${b.a} と No.${b.b}(差 ${num(b.d, 0)} mΩ)</p>`;
     for (const r of p.rows.slice(1, 3)) h += `<p class="note">No.${r.a} と No.${r.b}(差 ${num(r.d, 0)} mΩ)</p>`;
   } else if (p.complete) {
-    h += '<p class="note">ペアなし(同じ生産年で 2回以上の電池が 2本必要。年はバッテリーラボのメモの先頭「26-」など)</p>';
+    h += '<p class="note">ペアなし(同じ生産年で比べられる記録のある電池が 2本必要。年はバッテリーラボのメモの先頭「26-」など)</p>';
   }
-  // 値は 25℃に直した直近5回の最小(本体の一覧と同じ)。傾きは記録から求めるまで仮の値
+  // 値は 25℃に直した信頼できる最新の回(本体の一覧と同じ)。傾きは記録から求めるまで仮の値
   const r0 = c.rows[0] || {};
   const sl = typeof r0.sl === 'number' ? `${num(r0.sl, 1)} mΩ/℃${r0.sln ? '' : '(仮)'}` : '';
-  h += `<p class="note">内部抵抗は 25℃に直した直近5回の最小(ピークで止まった回だけ)${sl ? `(直し ${sl})` : ''}。電池を押すと、その電池の記録(番号を変える・消す)を開きます。</p><div class="grid">`;
+  h += `<p class="note">内部抵抗は 25℃に直した信頼できる最新の回(ピークか測るだけで、接触の疑いのない回)${sl ? `(直し ${sl})` : ''}。電池を押すと、その電池の記録(番号を変える・消す)を開きます。</p><div class="grid">`;
   for (const r of c.rows) {
-    h += `<button class="cell act" data-cellno="${r.no}"><b>No.${r.no}</b><span>${typeof r.ir === 'number' ? `${num(r.ir, 1)} mΩ` : '—'} ・ ${r.cnt}回</span></button>`;
+    h += `<button class="cell act" data-cellno="${r.no}"><b>No.${r.no}</b><span>${typeof r.ir === 'number' ? `${num(r.ir, 1)} mΩ${r.d ? `(${esc(r.d)})` : ''}` : '—'} ・ ${r.cnt}回</span></button>`;
   }
   return h + '</div>';
 }
 
 // ===== その電池の記録(新しい順。本体が bat.cellrecs N で {"t":"ce"} を送る) =====
-const REASON_TEXT = { PEAK: 'ピーク', VMAX: '電圧上限', FLAT: '伸びなくなった' };
+const REASON_TEXT = { PEAK: 'ピーク', VMAX: '電圧上限', FLAT: '伸びなくなった', RE: '測るだけ' };
 function shortDt(dt) { return typeof dt === 'string' && dt.length >= 16 ? `${dt.slice(5, 7)}/${dt.slice(8, 10)} ${dt.slice(11, 16)}` : esc(String(dt || '')); }
 
 function cellRecsHtml(no) {
@@ -894,9 +895,9 @@ function cellRecsBodyHtml() {
     const ir = typeof r.ir === 'number' ? `${num(r.ir, 1)} mΩ` : '—';
     // 温度のある記録: その回の温度と 25℃に直した値(25±10℃ の外は比べない)
     let tc = '';
-    if (typeof r.tc === 'number') tc = `<span> ・ ${num(r.tc, 1)} ℃` + (typeof r.ir25 === 'number' ? ` → 25℃で ${num(r.ir25, 1)} mΩ${r.why === 'PEAK' ? '' : '(ピーク以外で止まったので比べない)'}` : '(25±10℃の外で比べない)') + '</span>';
+    if (typeof r.tc === 'number') tc = `<span> ・ ${num(r.tc, 1)} ℃` + (typeof r.ir25 === 'number' ? ` → 25℃で ${num(r.ir25, 1)} mΩ${r.why === 'PEAK' || r.why === 'RE' ? '' : '(ピーク以外で止まったので比べない)'}` : '(25±10℃の外で比べない)') + '</span>';
     h += `<div class="cell recRow">
-      <b>${shortDt(r.dt)}</b><span>${ir} ・ ${num(r.mah)} mAh ・ ${esc(REASON_TEXT[r.why] || String(r.why || ''))}</span>${tc}
+      <b>${shortDt(r.dt)}</b><span>${ir} ・ ${num(r.mah)} mAh ・ ${esc(REASON_TEXT[r.why] || String(r.why || ''))}</span>${tc}${r.sus ? `<span class="warn"> ・ 接触の疑い(${esc(susText(r.sus))})で比べない</span>` : ''}
       <div class="row"><span>番号</span><span class="tgt">
         <input class="act" inputmode="numeric" data-renum="${r.k}" value="${r.no}" aria-label="新しい番号">
         <button class="chip act" data-act="recRenum" data-k="${r.k}" data-dt="${esc(r.dt)}">変える</button>
@@ -1053,7 +1054,8 @@ function render() {
     setK('cellInfo', '');
   }
   setK('partner', s.cell && s.cell_del ? 'この記録は消しました'
-    : (s.cell && s.partner ? `相性のよい相手 No.${s.partner}(差 ${num(s.partner_d, 0)} mΩ)` : ''));
+    : (s.cell && s.cell_sus ? `接触の疑い(${susText(s.cell_sus)})。入れ直して番号を入れ、「測るだけ」で測り直してください(この回は比べません)`
+    : (s.cell && s.partner ? `相性のよい相手 No.${s.partner}(差 ${num(s.partner_d, 0)} mΩ)` : '')));
   // 満充電: 最大・下がりと止める条件(本体の画面と同じ値。満充電の充電中だけ届く)
   const fcOn = typeof s.fc_vmax === 'number' && s.fc_vmax > 0;
   const hasPeak = fcOn && typeof s.fc_peak === 'number' && s.fc_peak > 0;
@@ -1300,6 +1302,12 @@ view.addEventListener('click', async (e) => {
       break;
     }
     case 'cellGoNone': send('bat.cellno', 0); break;   // 0 = 番号なし: 内部抵抗を測らず、記録もしない
+    case 'cellMeas': {   // 充電せず内部抵抗だけ測る(本体の決定長押しと同じ)。満充電の直後(30分以内)でなければ比べない
+      const no = parseInt((view.querySelector('[data-f="cellNo"]')?.value || '').trim(), 10) || s?.cell_no;
+      if (!(no >= 1 && no <= 99)) { toast('電池の番号は 1〜99 で入れてください'); return; }
+      send('bat.cellmeas', no);
+      break;
+    }
     case 'buz': send('bat.buzzer', s?.buz ? 0 : 1); break;
     case 'race': send('bat.race', s?.race ? 0 : 1); break;
     case 'notify': toggleNotify(); break;
@@ -1469,6 +1477,7 @@ const demo = {
   },
   cellRecs(no) {
     const rows = [{ k: 12, dt: '2026-11-25 19:30:12', no, ir: 42.5, why: 'PEAK', mah: 98, tc: 31.2, ir25: 45.6 },
+      { k: 9, dt: '2026-11-25 08:10:00', no, ir: 61.5, why: 'PEAK', mah: 80, tc: 29.0, ir25: 63.5, jm: 260, nz: 2, sus: 5 },
       { k: 7, dt: '2026-11-24 21:05:40', no, ir: 44.1, why: 'FLAT', mah: 60 },
       { k: 2, dt: '2026-11-24 12:10:03', no, ir: null, why: 'VMAX', mah: 18 }];
     rows.forEach((r, i) => store.apply(JSON.stringify({ t: 'ce', i, n: rows.length, ...r })));
