@@ -15,7 +15,15 @@ export function batLabRec(r) {
   if (typeof r.ir === 'number' && Number.isFinite(r.ir) && r.ir > 0) out.ir = r.ir;
   if (typeof r.tc === 'number' && Number.isFinite(r.tc)) out.tc = r.tc;
   if (typeof r.why === 'string') out.why = r.why;
+  // 始めの上がり方(mV)・乱れの回数・怪しい印(本体 2026-11-29 から。古い本体の行には無い)
+  for (const f of ['jm', 'nz', 'sus']) if (Number.isInteger(r[f])) out[f] = r[f];
   return out;
+}
+
+// 怪しい印(本体の CELL_SUS_*)の理由
+const SUS_TEXT = [[1, '上がり方が大きい'], [2, '乱れが多い'], [4, '前回より高い'], [8, '満充電の直後でない']];
+export function susText(sus) {
+  return Number.isInteger(sus) ? SUS_TEXT.filter(([b]) => sus & b).map(([, t]) => t).join('・') : '';
 }
 
 // 集めた行から本文を作る(受け口の上限ごとに分ける)。送るものが無ければ []
