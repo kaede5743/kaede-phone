@@ -411,11 +411,16 @@ async function syncDeleted(s) {
   }
 }
 
-// ===== バッテリーラボへ送る(満充電(1本)の記録を本体から集めて、受け口にまとめて送る) =====
-// 電池の待機中・結果の画面で、つないで最初の 1回と、結果の画面に入ったときに送る。
+// ===== バッテリーラボへ送る(満充電(1本)の記録を本体から集めて、受け口に送る) =====
+// 電池の待機中・結果の画面で送る。本体は 1本ずつ記録を渡すので、読めた電池からすぐ送る
+// (2026-11-29 実機: 14本ぶん読み終えてからまとめて送っていたので、次の電池を入れる(番号入力・充電中は読めない)
+//  ほうが早く、途中で毎回やめになり、9〜14 の記録が届かなかった)。
+// 充電した電池は「まだ送っていない」として覚え(この端末に残す)、次に送れるときに一番先に送る。
+// ほかの電池(本体であとから番号を直した記録など)は、つないだあとに一度だけ順に見直す。
 // 記録の一覧の画面を開いている間は、画面の記録と取り合うので待つ(閉じたら送る)
 const BAT_SYNC_PHASES = [PHASE.BAT_READY, PHASE.BAT_RESULT];
-let batSyncedConn = false;   // このつなぎで送ったか(つなぎ直したら戻す)
+const BAT_PENDING_STORE = 'kaede_phone_batlab_pending';
+let batSweptConn = false;    // このつなぎで全部の電池を見直したか(つなぎ直したら戻す)
 let batWantSync = false;
 let batSyncBusy = false;
 let batPrevPhase = -1;
@@ -425,63 +430,87 @@ async function waitUntil(fn, ms) {
   while (Date.now() < end) { if (fn()) return true; await sleep(100); }
   return false;
 }
+function batPending() {
+  try { const a = JSON.parse(localStorage.getItem(BAT_PENDING_STORE) || '[]'); return Array.isArray(a) ? a.filter((n) => Number.isInteger(n) && n >= 1 && n <= 99) : []; }
+  catch { return []; }
+}
+function setBatPending(a) { try { localStorage.setItem(BAT_PENDING_STORE, JSON.stringify(a.slice(0, 99))); } catch { /* 覚えられなくても見直しで送る */ } }
 function batSyncOk() {
   return st.connected && !st.stale && BAT_SYNC_PHASES.includes(st.status?.phase) && !(local === 'cells' || (local && local.startsWith('cr:')));
 }
 function batLabCheck(s) {
   if (!s) return;
   const ph = s.phase;
-  if (st.connected && !batSyncedConn && BAT_SYNC_PHASES.includes(ph)) batWantSync = true;
-  if (ph === PHASE.BAT_RESULT && batPrevPhase !== PHASE.BAT_RESULT && batPrevPhase !== -1) batWantSync = true;
+  if (ph === PHASE.BAT_RESULT && batPrevPhase !== PHASE.BAT_RESULT && batPrevPhase !== -1) {
+    // 充電した電池を「まだ送っていない」の先頭に(番号なしの回は記録がない)
+    if (s.cell && Number.isInteger(s.cell_no) && s.cell_no > 0) setBatPending([s.cell_no, ...batPending().filter((n) => n !== s.cell_no)]);
+    batWantSync = true;
+  }
+  if (st.connected && BAT_SYNC_PHASES.includes(ph) && (!batSweptConn || batPending().length)) batWantSync = true;
   batPrevPhase = ph;
   if (batWantSync && !batSyncBusy && batSyncOk()) syncBatLab();
+}
+// 番号 no の記録を本体から読み、受け口へ送る。{added, moved} / 読めない・送れないときは null
+async function batSendCell(key, no) {
+  st.cellRecs.complete = false; st.cellRecs.rows = [];
+  send('bat.cellrecs', no, true);
+  if (!await waitUntil(() => st.cellRecs.complete || !batSyncOk(), 8000) || !batSyncOk()) return null;
+  let added = 0, moved = 0;
+  for (const body of batLabBodies(key, st.cellRecs.rows)) {
+    if (DEMO) { added += body.recs.length; continue; }
+    const res = await fetch(BATLAB_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!res.ok) { if (res.status === 403) toast('バッテリーラボ: 送信キーが違います'); return null; }
+    const j = await res.json();
+    added += j.added || 0; moved += j.moved || 0;
+  }
+  return { added, moved };
 }
 async function syncBatLab() {
   const key = labKey();
   batWantSync = false;
-  batSyncedConn = true;
-  if (!key) return;
+  if (!key) { batSweptConn = true; setBatPending([]); return; }
   batSyncBusy = true;
-  let ok = false;
+  let added = 0, moved = 0, done = false;
   try {
     await sleep(1000);   // 結果の画面に入った直後は本体が記録を書いている
     if (!batSyncOk()) return;
-    st.cells.complete = false; st.cells.rows = [];
-    send('bat.cells', undefined, true);
-    if (!await waitUntil(() => st.cells.complete || !batSyncOk(), 8000) || !batSyncOk()) return;
-    const nos = st.cells.rows.map((r) => r.no).filter((n) => Number.isInteger(n));
-    const rows = [];
-    for (const no of nos) {
-      st.cellRecs.complete = false; st.cellRecs.rows = [];
-      send('bat.cellrecs', no, true);
-      if (!await waitUntil(() => st.cellRecs.complete || !batSyncOk(), 8000) || !batSyncOk()) return;
-      rows.push(...st.cellRecs.rows);
+    // 1) 充電した電池(まだ送っていない)を新しい順に
+    for (const no of batPending()) {
+      const r = await batSendCell(key, no);
+      if (!r) return;
+      added += r.added; moved += r.moved;
+      setBatPending(batPending().filter((n) => n !== no));
     }
-    let added = 0, moved = 0;
-    for (const body of batLabBodies(key, rows)) {
-      if (DEMO) { added += body.recs.length; continue; }
-      const res = await fetch(BATLAB_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      if (!res.ok) { if (res.status === 403) toast('バッテリーラボ: 送信キーが違います'); return; }
-      const j = await res.json();
-      added += j.added || 0; moved += j.moved || 0;
+    // 2) つないだあと一度だけ、全部の電池を見直す(番号の付け替えなど)。終わったら生産年を本体へ
+    if (!batSweptConn) {
+      st.cells.complete = false; st.cells.rows = [];
+      send('bat.cells', undefined, true);
+      if (!await waitUntil(() => st.cells.complete || !batSyncOk(), 8000) || !batSyncOk()) return;
+      const nos = st.cells.rows.map((r) => r.no).filter((n) => Number.isInteger(n));
+      for (const no of nos) {
+        const r = await batSendCell(key, no);
+        if (!r) return;
+        added += r.added; moved += r.moved;
+      }
+      // 番号ごとの生産年(バッテリーラボのメモの先頭「26-」など)を本体へ。本体は同じ年どうしだけでペアを組む
+      let years = {};
+      if (!DEMO) {
+        const yr = await fetch(BATLAB_YEARS_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key }) });
+        if (!yr.ok) return;
+        years = (await yr.json()).years || {};
+      }
+      if (!batSyncOk()) return;
+      for (const t of yearCommands(nos, years)) send('cell.year', t, true);
+      batSweptConn = true;
     }
-    ok = true;
-    const text = batLabToast(added, moved);
-    if (text) toast(text);
-    // 番号ごとの生産年(バッテリーラボのメモの先頭「26-」など)を本体へ。本体は同じ年どうしだけでペアを組む
-    let years = {};
-    if (!DEMO) {
-      const yr = await fetch(BATLAB_YEARS_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key }) });
-      if (!yr.ok) return;
-      years = (await yr.json()).years || {};
-    }
-    if (!batSyncOk()) return;
-    for (const t of yearCommands(nos, years)) send('cell.year', t, true);
+    done = true;
   } catch (e) {
     console.warn('バッテリーラボへ送れませんでした', e);
   } finally {
     batSyncBusy = false;
-    if (!ok && st.connected) { batWantSync = true; batSyncedConn = false; }   // 途中でやめた回は、次に送れるときに送り直す
+    const text = batLabToast(added, moved);
+    if (text) toast(text);
+    if (!done && st.connected) batWantSync = true;   // 途中でやめた回は、次に送れるときに続きから送る
   }
 }
 
@@ -1111,7 +1140,7 @@ function render() {
 }
 let wasConnected = false;
 store.onChange = () => {
-  if (st.connected !== wasConnected) { wasConnected = st.connected; delFetchedFor = ''; refSentFor = {}; batSyncedConn = false; batPrevPhase = -1; }   // つなぎ直したら受け取り直す
+  if (st.connected !== wasConnected) { wasConnected = st.connected; delFetchedFor = ''; refSentFor = {}; batSweptConn = false; batPrevPhase = -1; }   // つなぎ直したら受け取り直す
   render();
   const ev = chargeEvent(chargeWatch, st.status);
   if (ev) fireNotice(ev);
