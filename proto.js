@@ -10,6 +10,7 @@ export const PHASE = Object.freeze({
   MAN_IDLE: 13, MAN_RUN: 14, SEL_INPUT: 15, SEL_PROMPT: 16, SEL_RUN: 17, SEL_FAIL: 18, SEL_RESULT: 19, SEL_LIST: 20,
   SPD: 21, SPD_BUSY: 22,
   BAT_CELLNO: 23,   // 満充電(1本): 電池を見つけて番号を入れている
+  BAT_WAKENO: 24,   // 電池起こし(4本): クールを選んでいる
 });
 
 const SCREEN_OF_PHASE = [
@@ -17,7 +18,7 @@ const SCREEN_OF_PHASE = [
   'motMenu', 'motBusy', 'motBusy', 'prompt', 'run', 'fail', 'result',
   'manual', 'manual', 'selInput', 'selPrompt', 'selRun', 'selFail', 'selResult', 'selList',
   'speed', 'speedBusy',
-  'batCellNo',
+  'batCellNo', 'batWakeNo',
 ];
 
 // スピードマネージャー(speed_math.h と同じ値)。ギヤ比は 10 倍、タイヤ径は 0.1mm 単位
