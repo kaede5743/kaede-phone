@@ -604,12 +604,13 @@ const SCREENS = {
   },
   batWakeNo() {
     // 電池起こし: クールを選んで始める(本体の A / C と決定と同じ)
-    const btns = [1, 2, 3, 4, 5].map((c) => `<button class="chip act" data-cmd="bat.wake" data-arg="${c}" data-wakec="${c}">${c}</button>`).join('');
+    const btns = [1, 2, 3, 4, 5, 6].map((c) => `<button class="chip act" data-cmd="bat.wake" data-arg="${c}" data-wakec="${c}">${c === 6 ? '仕上げ' : c}</button>`).join('');
     return `<span class="state">電池起こし</span>
       <p class="say">始めるクールを押してください</p>
       <div class="chips">${btns}</div>
       <p class="note" data-k="wakeNext"></p>
       <p class="note">5段(5A → 4A → 3A → 2A → 0.8A)を決めた量で自動で進めます。クールが終わったら、放電器で 0.9V×4 まで放電して並べかえ、つなぎ直してください。</p>
+      <p class="note">仕上げ: クール 5 のあと放電してから、2本ずつ 0.8A で 800mAh(ピークが出たら止めます)。4本ではクール 1〜5、2本では仕上げだけ始まります。</p>
       <div class="bottom"><button class="btn sub act" data-cmd="bat.cancel">キャンセル</button></div>`;
   },
   batCellNo() {
@@ -1059,9 +1060,10 @@ function render() {
   // 満充電(1本): 番号と内部抵抗、結果では相性のよい相手
   if (s.wake && s.wk_s) {
     // 電池起こし: 今のクール・段・その段の量
-    setK('cellInfo', `クール${s.wk_c} 段${s.wk_s}/5  ${num(s.wk_a, 1)}A  ${num(s.wk_got)} / ${num(s.wk_tgt)} mAh${s.wk_rest ? '(ピークが出たので休み中)' : ''}`);
+    setK('cellInfo', `${s.wk_c === 6 ? '仕上げ(2本)' : `クール${s.wk_c} 段${s.wk_s}/5`}  ${num(s.wk_a, 1)}A  ${num(s.wk_got)} / ${num(s.wk_tgt)} mAh${s.wk_rest ? '(ピークが出たので休み中)' : ''}`);
   } else if (s.wake && s.phase === PHASE.BAT_RESULT) {
-    setK('cellInfo', `電池起こし クール${s.wk_c} の結果。放電器で 0.9V×4 まで放電・並べかえてから、つなぎ直して次のクールへ`);
+    setK('cellInfo', s.wk_c === 6 ? '電池起こし 仕上げの結果。もう 1組も 2本をつないで「仕上げ」'
+      : `電池起こし クール${s.wk_c} の結果。放電器で 0.9V×4 まで放電・並べかえてから、つなぎ直して次のクールへ`);
   } else if (s.cell && s.cell_no) {
     setK('cellInfo', `No.${s.cell_no}` + (typeof s.cell_ir === 'number' ? `  内部抵抗 ${num(s.cell_ir, 1)} mΩ` : '')
       + (typeof s.cell_ir === 'number' && typeof s.cell_temp === 'number' ? `(${num(s.cell_temp, 1)} ℃)` : ''));
@@ -1096,7 +1098,7 @@ function render() {
 
   if (scr === 'batWakeNo') {
     for (const el of view.querySelectorAll('[data-wakec]')) el.classList.toggle('on', +el.dataset.wakec === s.wk_c);
-    setK('wakeNext', s.wk_c ? `本体の次のクール: ${s.wk_c}` : '');
+    setK('wakeNext', s.wk_c ? `本体の次のクール: ${s.wk_c === 6 ? '仕上げ' : s.wk_c}` : '');
   }
   if (scr === 'batSetup') {
     for (const el of view.querySelectorAll('[data-preset]')) {
