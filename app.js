@@ -539,12 +539,14 @@ const SCREENS = {
     // 3.00V の次の 7 番が満充電(2A で入れてピークか、始めの上がり方で決めた上限で止める)、8 番が満充電(1本、片側ダミー電池)
     const chips = PRESETS.map((v, k) => `<button class="chip act" data-cmd="bat.preset" data-arg="${k}" data-preset="${k}">${v.toFixed(2)}</button>`).join('')
       + `<button class="chip act" data-cmd="bat.preset" data-arg="${PRESETS.length}" data-full="1">満充電</button>`
-      + `<button class="chip act" data-cmd="bat.preset" data-arg="${PRESETS.length + 1}" data-cell="1">1本</button>`;
+      + `<button class="chip act" data-cmd="bat.preset" data-arg="${PRESETS.length + 1}" data-cell="1">1本</button>`
+      + `<button class="chip act" data-cmd="bat.preset" data-arg="${PRESETS.length + 2}" data-wake="1">起こし</button>`;
     return `<span class="state" data-k="label"></span>
       <div class="big"><span data-k="v"></span><small>V</small></div>
       <p class="note">電池の電圧(目標は下のボタンで選びます)</p>
       <div class="chips">${chips}</div>
       <p class="note" data-k="cellNote" hidden>片側にダミー電池を入れて、電池を 1本つないでください。つなぐと番号を聞きます。</p>
+      <p class="note" data-k="wakeNote" hidden>電池起こし: 4本用ホルダーをつないでください。つなぐとクールを聞きます(放電は放電器で)。</p>
       <p class="note warn" data-k="packNote" hidden>2本は片方の満タンを見のがしがちです。1本ずつなら「1本」が確実です。</p>
       <div data-k="countdownBox" hidden>
         <p class="say" data-k="countdown"></p>
@@ -599,6 +601,16 @@ const SCREENS = {
         <button class="btn sub act" data-act="resDel">この記録を消す</button>
       </div>
       <div class="bottom"><button class="btn go act" data-cmd="close">閉じる</button></div>`;
+  },
+  batWakeNo() {
+    // 電池起こし: クールを選んで始める(本体の A / C と決定と同じ)
+    const btns = [1, 2, 3, 4, 5].map((c) => `<button class="chip act" data-cmd="bat.wake" data-arg="${c}" data-wakec="${c}">${c}</button>`).join('');
+    return `<span class="state">電池起こし</span>
+      <p class="say">始めるクールを押してください</p>
+      <div class="chips">${btns}</div>
+      <p class="note" data-k="wakeNext"></p>
+      <p class="note">5段(5A → 4A → 3A → 2A → 0.8A)を決めた量で自動で進めます。クールが終わったら、放電器で 0.9V×4 まで放電して並べかえ、つなぎ直してください。</p>
+      <div class="bottom"><button class="btn sub act" data-cmd="bat.cancel">キャンセル</button></div>`;
   },
   batCellNo() {
     return `<span class="state">番号入力</span>
@@ -1043,9 +1055,14 @@ function render() {
   // 本体 = PPS 自身の温度、電池 = NCIR Unit(読めないときは —)
   setK('temp', `${num(s.temp, 0)} / ${typeof s.btemp === 'number' ? num(s.btemp, 1) : '—'}`);
   setK('mah', num(s.mah));
-  setK('preset', s.cell ? '満充電(1本)' : (s.full ? '満充電' : `${num(s.preset, 2)} V`));
+  setK('preset', s.wake ? '電池起こし(4本)' : (s.cell ? '満充電(1本)' : (s.full ? '満充電' : `${num(s.preset, 2)} V`)));
   // 満充電(1本): 番号と内部抵抗、結果では相性のよい相手
-  if (s.cell && s.cell_no) {
+  if (s.wake && s.wk_s) {
+    // 電池起こし: 今のクール・段・その段の量
+    setK('cellInfo', `クール${s.wk_c} 段${s.wk_s}/5  ${num(s.wk_a, 1)}A  ${num(s.wk_got)} / ${num(s.wk_tgt)} mAh${s.wk_rest ? '(ピークが出たので休み中)' : ''}`);
+  } else if (s.wake && s.phase === PHASE.BAT_RESULT) {
+    setK('cellInfo', `電池起こし クール${s.wk_c} の結果。放電器で 0.9V×4 まで放電・並べかえてから、つなぎ直して次のクールへ`);
+  } else if (s.cell && s.cell_no) {
     setK('cellInfo', `No.${s.cell_no}` + (typeof s.cell_ir === 'number' ? `  内部抵抗 ${num(s.cell_ir, 1)} mΩ` : '')
       + (typeof s.cell_ir === 'number' && typeof s.cell_temp === 'number' ? `(${num(s.cell_temp, 1)} ℃)` : ''));
   } else if (s.cell && s.cell_no === 0 && (s.phase === PHASE.BAT_RUN || s.phase === PHASE.BAT_RESULT)) {
@@ -1077,10 +1094,14 @@ function render() {
   setK('checks', s.checks_max ? `${s.checks} / ${s.checks_max}` : String(s.checks ?? 0));
   setK('elapsed', s.max_s ? `${mmss(s.elapsed_s)} / ${hm(Math.round(s.max_s / 60))}` : mmss(s.elapsed_s));
 
+  if (scr === 'batWakeNo') {
+    for (const el of view.querySelectorAll('[data-wakec]')) el.classList.toggle('on', +el.dataset.wakec === s.wk_c);
+    setK('wakeNext', s.wk_c ? `本体の次のクール: ${s.wk_c}` : '');
+  }
   if (scr === 'batSetup') {
     for (const el of view.querySelectorAll('[data-preset]')) {
       // 満充電を選んでいる間は電圧の段は光らせない(preset は直前の段のまま送られてくる)
-      el.classList.toggle('on', !s.full && !s.cell && Math.abs(PRESETS[+el.dataset.preset] - s.preset) < 0.01);
+      el.classList.toggle('on', !s.full && !s.cell && !s.wake && Math.abs(PRESETS[+el.dataset.preset] - s.preset) < 0.01);
     }
     const fullChip = view.querySelector('[data-full]');
     if (fullChip) fullChip.classList.toggle('on', !!s.full);
@@ -1088,6 +1109,10 @@ function render() {
     if (cellChip) cellChip.classList.toggle('on', !!s.cell);
     const cellNote = view.querySelector('[data-k="cellNote"]');
     if (cellNote) cellNote.hidden = !s.cell;
+    const wakeChip = view.querySelector('[data-wake]');
+    if (wakeChip) wakeChip.classList.toggle('on', !!s.wake);
+    const wakeNote = view.querySelector('[data-k="wakeNote"]');
+    if (wakeNote) wakeNote.hidden = !s.wake;
     const packNote = view.querySelector('[data-k="packNote"]');
     if (packNote) packNote.hidden = !(s.full && !s.cell);   // 本体の待機画面と同じ警告
     const box = view.querySelector('[data-k="countdownBox"]');
@@ -1450,6 +1475,9 @@ const demo = {
         fc_peak: 1.8352, fc_drop: 1.4, fc_dmv: 3, fc_vmax: 1.86 },
       29: { phase: 4, label: 'RESULT', mah: 310, elapsed_s: 560, cell: 1, cell_ir: 42.5, cell_temp: 31.2, partner: 3, partner_d: 2,
         cell_del: 0, cell_k: 12, cell_dt: '2026-11-25 19:30:12' },
+      // 電池起こし(4本): クール選択 / 充電中
+      30: { phase: 24, label: 'READY', v: 4.92, wake: 1, wk_c: 2 },
+      31: { phase: 3, label: 'WAKE', v: 6.21, i: 4.0, mah: 160, elapsed_s: 140, wake: 1, wk_c: 2, wk_s: 2, wk_got: 40, wk_tgt: 100, wk_a: 4, wk_rest: 0 },
     };
     return JSON.stringify({ ...base, ...set[phase] });
   },
@@ -1510,6 +1538,15 @@ function demoCommand(id, op, arg) {
     if (op === 'bat.cellno') demo.show(28);
     if (op === 'bat.cells') demo.cells();
     if (op === 'bat.cellrecs') demo.cellRecs(arg);
+    // 電池起こし(見本): 選ぶとクール選択、クールを押すと充電中の表示
+    if (op === 'bat.preset' && arg === PRESETS.length + 2) {
+      demo.show(30);
+      return;
+    }
+    if (op === 'bat.wake') {
+      demo.show(31);
+      return;
+    }
     if (op === 'bat.preset') {
       demo.cell = arg === PRESETS.length + 1 ? 1 : 0;
       store.apply(arg === PRESETS.length + 1
