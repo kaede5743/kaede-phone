@@ -1,5 +1,6 @@
 // KaedeSystem をスマホから操作するページ。本体の状態を映すだけで、操作できるかは本体が決める
 import { createChargeWatch, chargeEvent } from './notify.js';
+import { FIN_PRESET1, FIN_PRESET2, finReasonText, finJudge, finForecastText, finShort, finSensorText, finRunText, finTitle } from './fin.js';
 import { BATLAB_URL, BATLAB_YEARS_URL, batLabBodies, batLabToast, yearCommands, susText } from './batlab.js';
 import { LineBuffer, createStore, screenFor, buildCommand, textArgOk, REJECT_TEXT, PHASE, GEARS_X10, TIRE_X10_MIN, TIRE_X10_MAX, speedKmh } from './proto.js';
 import { esc, num, unitListHtml, unitDetailHtml, measResultHtml, measDetailHtml, measLabBody, refCommandText, canResend, queueLabBody, labCodeOf, backfillToast, clockText } from './select.js';
@@ -240,6 +241,7 @@ document.addEventListener('visibilitychange', () => { updateWakeLock(); });
 let local = null;              // ページの中だけで開く画面: 'crs' | 'motors' | 'list' | 'd:<番号>'(本体は動かさない)
 let localFor = '';             // local を開いた画面。画面が変わったら閉じる
 let resNoEdited = false;       // 結果画面の「番号を直す」の欄をスマホで書きかえたか
+let finNoEdited = false, finMateEdited = false;   // 仕上げ(2本)の番号の欄をスマホで書きかえたか
 let cellNoEdited = false;      // 番号入力の欄をスマホで書きかえたか(書きかえるまでは本体の番号についていく)
 // 計測の所有者の候補(この端末で入れた名前。新しい順に 20 件まで)
 const OWNERS_KEY = 'kaede_phone_owners';
@@ -540,12 +542,16 @@ const SCREENS = {
     const chips = PRESETS.map((v, k) => `<button class="chip act" data-cmd="bat.preset" data-arg="${k}" data-preset="${k}">${v.toFixed(2)}</button>`).join('')
       + `<button class="chip act" data-cmd="bat.preset" data-arg="${PRESETS.length}" data-full="1">満充電</button>`
       + `<button class="chip act" data-cmd="bat.preset" data-arg="${PRESETS.length + 1}" data-cell="1">1本</button>`
+      + `<button class="chip act" data-cmd="bat.preset" data-arg="${FIN_PRESET1}" data-fin="1">40℃</button>`
+      + `<button class="chip act" data-cmd="bat.preset" data-arg="${FIN_PRESET2}" data-fin="2">40℃2本</button>`
       + `<button class="chip act" data-cmd="bat.preset" data-arg="${PRESETS.length + 2}" data-wake="1">起こし</button>`;
     return `<span class="state" data-k="label"></span>
       <div class="big"><span data-k="v"></span><small>V</small></div>
       <p class="note">電池の電圧(目標は下のボタンで選びます)</p>
       <div class="chips">${chips}</div>
       <p class="note" data-k="cellNote" hidden>片側にダミー電池を入れて、電池を 1本つないでください。つなぐと番号を聞きます。</p>
+      <p class="note" data-k="finNote1" hidden>仕上げ40℃(1本): 走った直後の電池を満タンで止め、止めたあとの最高が 40℃ になるようにします。片側にダミー電池を入れて 1本つなぐと番号を聞きます。温度センサーを電池に向けてください。</p>
+      <p class="note" data-k="finNote2" hidden>仕上げ40℃(2本): いつも同じ 2本セットを、ホルダーに入れたまま仕上げます。つなぐと 1本目の番号を聞き、相手とセンサー側を出します。</p>
       <p class="note" data-k="wakeNote" hidden>電池起こし: 4本用ホルダーをつないでください。つなぐとクールを聞きます(放電は放電器で)。</p>
       <p class="note warn" data-k="packNote" hidden>2本は片方の満タンを見のがしがちです。1本ずつなら「1本」が確実です。</p>
       <div data-k="countdownBox" hidden>
@@ -615,14 +621,34 @@ const SCREENS = {
   },
   batCellNo() {
     return `<span class="state">番号入力</span>
-      <p class="say">電池の番号を入れてください</p>
+      <p class="say" data-k="cellSay"></p>
       <label class="row"><span>番号(1〜99)</span><input class="act" inputmode="numeric" data-f="cellNo" placeholder="なし" aria-label="電池の番号"></label>
+      <p class="note" data-k="finFc" hidden></p>
       <p class="note">本体の A / C でも番号を動かせます(1 の下が「なし」)。決めると満充電(1本)を始めます。</p>
       <button class="btn sub act" data-act="cellGoNone">番号なしで充電(測らず・記録せず)</button>
-      <button class="btn sub act" data-act="cellMeas">測るだけ(充電しない・接触の疑いのあとの測り直し)</button>
+      <button class="btn sub act" data-act="cellMeas" data-k="cellMeasBtn">測るだけ(充電しない・接触の疑いのあとの測り直し)</button>
       <div class="bottom pair">
         <button class="btn sub act" data-cmd="bat.cancel">キャンセル</button>
-        <button class="btn go act" data-act="cellGo">決定して充電</button>
+        <button class="btn go act" data-act="cellGo" data-k="cellGoBtn">決定して充電</button>
+      </div>`;
+  },
+  // 仕上げ 40℃(2本): 1本目の番号 → 本体が相手とセンサー側を出す → 開始(本体の A/C・決定と同じ流れ)
+  batFinNo() {
+    return `<span class="state">仕上げ40℃(2本)</span>
+      <p class="say" data-k="finSay"></p>
+      <label class="row"><span>1本目の番号(1〜99)</span><span class="tgt">
+        <input class="act" inputmode="numeric" data-f="finNo" aria-label="1本目の番号">
+        <button class="chip act" data-act="finFirst">相手を出す</button></span></label>
+      <div data-k="finMateBox" hidden>
+        <label class="row"><span>相手の番号</span><span class="tgt">
+          <input class="act" inputmode="numeric" data-f="finMate" aria-label="相手の番号">
+          <button class="chip act" data-act="finMate">変える</button></span></label>
+        <p class="say" data-k="finSensor"></p>
+      </div>
+      <p class="note" data-k="finFc"></p>
+      <div class="bottom pair">
+        <button class="btn sub act" data-cmd="bat.cancel">キャンセル</button>
+        <button class="btn go act" data-act="finGo" data-k="finGoBtn">開始</button>
       </div>`;
   },
   batError() {
@@ -1056,9 +1082,15 @@ function render() {
   // 本体 = PPS 自身の温度、電池 = NCIR Unit(読めないときは —)
   setK('temp', `${num(s.temp, 0)} / ${typeof s.btemp === 'number' ? num(s.btemp, 1) : '—'}`);
   setK('mah', num(s.mah));
-  setK('preset', s.wake ? '電池起こし(4本)' : (s.cell ? '満充電(1本)' : (s.full ? '満充電' : `${num(s.preset, 2)} V`)));
+  setK('preset', s.fin ? `仕上げ40℃(${s.fin}本)` : s.wake ? '電池起こし(4本)' : (s.cell ? '満充電(1本)' : (s.full ? '満充電' : `${num(s.preset, 2)} V`)));
   // 満充電(1本): 番号と内部抵抗、結果では相性のよい相手
-  if (s.wake && s.wk_s) {
+  if (s.fin && s.phase === PHASE.BAT_RUN) {
+    // 仕上げ 40℃: 番号・今の電流・止めたあとの予想・始めの温度(2本はセンサー側も)
+    setK('cellInfo', `${finTitle(s)}  ${finRunText(s)}` + (s.fin === 2 ? `  センサー側 ${s.fin_sn ? `No.${s.fin_sn}` : 'どちらでも'}` : ''));
+  } else if (s.fin && s.phase === PHASE.BAT_RESULT) {
+    setK('cellInfo', `${finTitle(s)}  ${finReasonText(s.fin_rs)}  温度 ${num(s.fin_t0, 1)} → ${num(s.fin_t1, 1)}  最高 ${num(s.fin_max, 1)}℃`
+      + (s.fin === 2 ? `  センサー側 ${s.fin_sn ? `No.${s.fin_sn}` : 'どちらでも'}` : ''));
+  } else if (s.wake && s.wk_s) {
     // 電池起こし: 今のクール・段・その段の量
     setK('cellInfo', `${s.wk_c === 6 ? '仕上げ(2本)' : `クール${s.wk_c} 段${s.wk_s}/5`}  ${num(s.wk_a, 1)}A  ${num(s.wk_got)} / ${num(s.wk_tgt)} mAh${s.wk_rest ? '(ピークが出たので休み中)' : ''}`);
   } else if (s.wake && s.phase === PHASE.BAT_RESULT) {
@@ -1072,7 +1104,8 @@ function render() {
   } else {
     setK('cellInfo', '');
   }
-  setK('partner', s.cell && s.cell_del ? 'この記録は消しました'
+  setK('partner', s.fin ? (s.phase === PHASE.BAT_RESULT ? finJudge(s).text : '')
+    : s.cell && s.cell_del ? 'この記録は消しました'
     : (s.cell && s.cell_sus ? `接触の疑い(${susText(s.cell_sus)})。入れ直して番号を入れ、「測るだけ」で測り直してください(この回は比べません)`
     : (s.cell && s.partner ? `相性のよい相手 No.${s.partner}(差 ${num(s.partner_d, 0)} mΩ)` : '')));
   // 満充電: 最大・下がりと止める条件(本体の画面と同じ値。満充電の充電中だけ届く)
@@ -1103,14 +1136,16 @@ function render() {
   if (scr === 'batSetup') {
     for (const el of view.querySelectorAll('[data-preset]')) {
       // 満充電を選んでいる間は電圧の段は光らせない(preset は直前の段のまま送られてくる)
-      el.classList.toggle('on', !s.full && !s.cell && !s.wake && Math.abs(PRESETS[+el.dataset.preset] - s.preset) < 0.01);
+      el.classList.toggle('on', !s.full && !s.cell && !s.wake && !s.fin && Math.abs(PRESETS[+el.dataset.preset] - s.preset) < 0.01);
     }
     const fullChip = view.querySelector('[data-full]');
     if (fullChip) fullChip.classList.toggle('on', !!s.full);
     const cellChip = view.querySelector('[data-cell]');
-    if (cellChip) cellChip.classList.toggle('on', !!s.cell);
+    if (cellChip) cellChip.classList.toggle('on', !!s.cell && !s.fin);   // 仕上げ(1本)も本体では 1本の扱い
     const cellNote = view.querySelector('[data-k="cellNote"]');
-    if (cellNote) cellNote.hidden = !s.cell;
+    if (cellNote) cellNote.hidden = !s.cell || !!s.fin;
+    for (const el of view.querySelectorAll('[data-fin]')) el.classList.toggle('on', s.fin === +el.dataset.fin);
+    for (const k of [1, 2]) { const n = view.querySelector(`[data-k="finNote${k}"]`); if (n) n.hidden = s.fin !== k; }
     const wakeChip = view.querySelector('[data-wake]');
     if (wakeChip) wakeChip.classList.toggle('on', !!s.wake);
     const wakeNote = view.querySelector('[data-k="wakeNote"]');
@@ -1129,11 +1164,37 @@ function render() {
     }
   }
   if (scr === 'batCellNo') {
+    // 仕上げ(1本)も同じ番号入力。測るだけは出さず、温度の見込みを出す
+    setK('cellSay', s.fin ? '仕上げ40℃  電池の番号を入れてください' : '電池の番号を入れてください');
+    const fc = view.querySelector('[data-k="finFc"]');
+    if (fc) { fc.hidden = !s.fin; fc.textContent = s.fin ? finForecastText(s) : ''; fc.classList.toggle('warn', !!s.fin && (finShort(s) || typeof s.btemp !== 'number')); }
+    const mb = view.querySelector('[data-k="cellMeasBtn"]');
+    if (mb) mb.hidden = !!s.fin;
+    setK('cellGoBtn', s.fin ? '決定して仕上げ' : '決定して充電');
     const f = view.querySelector('[data-f="cellNo"]');
     // 本体の A/C で番号を動かしたら欄もついていく(スマホで書きかえたら、その番号を使う)
     if (f && !cellNoEdited && document.activeElement !== f) f.value = s.cell_no ? String(s.cell_no) : '';   // 0 = 番号なし(欄は空で「なし」)
   } else {
     cellNoEdited = false;
+  }
+  if (scr === 'batFinNo') {
+    setK('finSay', s.fin_ms ? `No.${s.cell_no} + No.${s.fin_m} でいい?` : '1本目の番号を入れてください');
+    const box = view.querySelector('[data-k="finMateBox"]');
+    if (box) box.hidden = !s.fin_ms;
+    setK('finSensor', s.fin_ms ? finSensorText(s) : '');
+    const se = view.querySelector('[data-k="finSensor"]');
+    if (se) se.classList.toggle('warn', !!s.fin_ms && !s.fin_sn);
+    const fc = view.querySelector('[data-k="finFc"]');
+    if (fc) { fc.textContent = finForecastText(s); fc.classList.toggle('warn', finShort(s) || typeof s.btemp !== 'number'); }
+    const go = view.querySelector('[data-k="finGoBtn"]');
+    if (go) go.disabled = !s.fin_ms;
+    // 本体の A/C で番号を動かしたら欄もついていく(スマホで書きかえたら、その番号を使う)
+    const fn = view.querySelector('[data-f="finNo"]');
+    if (fn && !finNoEdited && document.activeElement !== fn) fn.value = s.cell_no ? String(s.cell_no) : '';
+    const fm = view.querySelector('[data-f="finMate"]');
+    if (fm && !finMateEdited && document.activeElement !== fm) fm.value = s.fin_m ? String(s.fin_m) : '';
+  } else {
+    finNoEdited = false; finMateEdited = false;
   }
   if (scr !== 'batResult') resNoEdited = false;
   setK('live', num(s.live));
@@ -1328,6 +1389,26 @@ view.addEventListener('click', async (e) => {
       send('bat.cellno', no);
       break;
     }
+    case 'finFirst': {   // 仕上げ(2本): 1本目を決めて、本体に相手とセンサー側を出してもらう
+      const no = parseInt((view.querySelector('[data-f="finNo"]')?.value || '').trim(), 10);
+      if (!(no >= 1 && no <= 99)) { toast('電池の番号は 1〜99 で入れてください'); return; }
+      finNoEdited = false; finMateEdited = false;
+      send('bat.finno', no);
+      break;
+    }
+    case 'finMate': {
+      const no = parseInt((view.querySelector('[data-f="finMate"]')?.value || '').trim(), 10);
+      if (!(no >= 1 && no <= 99)) { toast('電池の番号は 1〜99 で入れてください'); return; }
+      if (no === s?.cell_no) { toast('1本目と同じ番号は選べません'); return; }
+      finMateEdited = false;
+      send('bat.finmate', no);
+      break;
+    }
+    case 'finGo':
+      if (!s?.fin_ms) { toast('先に「相手を出す」を押してください'); return; }
+      send('bat.fingo', undefined, false, null, (res) => toast(res === 'busy'
+        ? '始められませんでした(温度センサーが電池を読めているか確かめてください)' : (REJECT_TEXT[res] || '始められませんでした')));
+      break;
     case 'cellGoNone': send('bat.cellno', 0); break;   // 0 = 番号なし: 内部抵抗を測らず、記録もしない
     case 'cellMeas': {   // 充電せず内部抵抗だけ測る(本体の決定長押しと同じ)。満充電の直後(30分以内)でなければ比べない
       const no = parseInt((view.querySelector('[data-f="cellNo"]')?.value || '').trim(), 10) || s?.cell_no;
@@ -1402,6 +1483,8 @@ view.addEventListener('change', (e) => {
   const f = el.dataset.f;
   if (!f) return;
   if (f === 'cellNo') { cellNoEdited = true; return; }
+  if (f === 'finNo') { finNoEdited = true; return; }
+  if (f === 'finMate') { finMateEdited = true; return; }
   if (f === 'resNo') { resNoEdited = true; return; }
   if (f === 'selNo' || f === 'manV' || f === 'spdTire') { render(); return; }   // 送るのはボタンを押したとき
   if (f === 'owner') {
@@ -1447,11 +1530,12 @@ const demo = {
   spd: { tire: 235, gi: 0, smot: 2, smax: 36210 },
   meas: { owner: 'かえで', saved: 0, up: 0, req: 0 },
   cell: 0,   // 見本で満充電(1本)を選んでいるか
+  fin: 0, fms: 0, fm: 14, fno: 13,   // 見本で仕上げ(1本 / 2本)を選んでいるか・2本の相手の確認・相手
   status(phase) {
     const base = { t: 's', phase, label: '', prompt: '', v: 0, i: 0, temp: 28.5, btemp: 24.3, cell_temp: null, target: 0, elapsed_s: 0, max_s: 0, rpm: null, live: null,
       checks: 0, checks_max: 0, mah: 0, preset: 2.8, detect_s: 0, error: '', next_unit: 12,
       run: 0, mset: 30, skip: 0, sel_no: 0, note: '', buz: 1, race: 0, bdone: 0, full: 0,
-      cell: demo.cell, cell_no: 7, cell_ir: null, partner: 0, partner_d: null,
+      cell: demo.cell, cell_no: 7, fin: (phase === 1 || phase === 2) ? demo.fin : 0, fin_tg: demo.fin === 2 ? 39.5 : 40, cell_ir: null, partner: 0, partner_d: null,
       tire: demo.spd.tire, gear: GEARS_X10[demo.spd.gi], gi: demo.spd.gi, smot: demo.spd.smot, smax: demo.spd.smax,
       mload: null, ml: null, mh: null, mrank: 0, mtotal: 0, msaved: 0, mup: 0, owner: demo.meas.owner };
     const set = {
@@ -1480,6 +1564,18 @@ const demo = {
       // 電池起こし(4本): クール選択 / 充電中
       30: { phase: 24, label: 'READY', v: 4.92, wake: 1, wk_c: 2 },
       31: { phase: 3, label: 'WAKE', v: 6.21, i: 4.0, mah: 160, elapsed_s: 140, wake: 1, wk_c: 2, wk_s: 2, wk_got: 40, wk_tgt: 100, wk_a: 4, wk_rest: 0 },
+      // 仕上げ 40℃: 1本の番号 / 2本の番号・相手 / 2本の充電中 / 2本の結果 / 1本の結果 / 1本の充電中
+      32: { phase: 23, label: 'READY', v: 1.462, cell: 1, cell_no: 9, btemp: 31.2, fin: 1, fin_tg: 40, fin_mx: 38.3, fin_need: 32.8 },
+      33: { phase: 25, label: 'READY', v: 2.933, btemp: 32.6, cell_no: demo.fno, fin: 2, fin_ms: demo.fms, fin_m: demo.fms ? demo.fm : 0,
+        fin_sn: demo.fms ? 14 : 0, fin_tg: 39.5, fin_mx: 39.9, fin_need: 32.3 },
+      34: { phase: 3, label: 'FULL', v: 3.6271, i: 5.0, mah: 62, elapsed_s: 46, btemp: 37.1, cell_no: 13, fin: 2, fin_m: 14, fin_sn: 14,
+        fin_a: 5.0, fin_pr: 39.3, fin_tg: 39.5, fin_hold: 1, fin_t0: 32.8, fc_peak: 3.6278, fc_drop: 2.1, fc_dmv: 6, fc_vmax: 4.12 },
+      35: { phase: 4, label: 'RESULT', mah: 100, elapsed_s: 73, cell_no: 13, fin: 2, fin_m: 14, fin_sn: 14, fin_tg: 39.5,
+        fin_t0: 32.8, fin_t1: 38.9, fin_max: 40.2, fin_obs: 0, fin_rs: 'PEAK' },
+      36: { phase: 4, label: 'RESULT', mah: 87, elapsed_s: 70, cell: 1, cell_no: 9, fin: 1, fin_tg: 40,
+        fin_t0: 33.0, fin_t1: 39.0, fin_max: 39.8, fin_obs: 0, fin_rs: 'HOT' },
+      37: { phase: 3, label: 'FULL', v: 1.83, i: 4.5, mah: 30, elapsed_s: 25, btemp: 34.2, cell: 1, cell_no: 9, fin: 1,
+        fin_a: 4.5, fin_pr: 38.6, fin_tg: 40, fin_hold: 0, fin_t0: 33.0, fc_peak: 1.8312, fc_drop: 0.0, fc_dmv: 3, fc_vmax: 2.05 },
     };
     return JSON.stringify({ ...base, ...set[phase] });
   },
@@ -1537,7 +1633,17 @@ function demoCommand(id, op, arg) {
       'sel.redo': 16, 'sel.input': 15, 'sel.save': 19, 'sel.uploaded': 19, 'sel.end': 6, 'sel.owner': p, skip: 10, 'bat.finish': 3, 'bat.recheck': 3,
       'spd.tire': p, 'spd.gear': p, 'spd.motor': p, 'spd.clr': p }[op];
     if (go !== undefined) demo.show(go);
-    if (op === 'bat.cellno') demo.show(28);
+    if (op === 'bat.cellno') demo.show(demo.fin === 1 ? 37 : 28);
+    // 仕上げ(見本): 選ぶと待機、2本は 1本目 → 相手の確認 → 充電中
+    if (op === 'bat.preset' && (arg === FIN_PRESET1 || arg === FIN_PRESET2)) {
+      demo.fin = arg === FIN_PRESET1 ? 1 : 2; demo.cell = 0; demo.fms = 0;
+      demo.show(1);
+      return;
+    }
+    if (op === 'bat.preset') demo.fin = 0;
+    if (op === 'bat.finno') { demo.fms = 1; demo.fno = arg; demo.fm = arg >= 99 ? 1 : arg + 1; demo.show(33); return; }
+    if (op === 'bat.finmate') { demo.fm = arg; demo.show(33); return; }
+    if (op === 'bat.fingo') { demo.fms = 0; demo.show(34); return; }
     if (op === 'bat.cells') demo.cells();
     if (op === 'bat.cellrecs') demo.cellRecs(arg);
     // 電池起こし(見本): 選ぶとクール選択、クールを押すと充電中の表示
@@ -1573,7 +1679,8 @@ function startDemo() {
   bar.hidden = false;
   const names = ['選択', '電池待機', '数え中', '充電中', '充電結果', 'エラー', 'モーター', '本体操作', '本体運転', '案内', '慣らし中', '失敗', '結果',
     '手動', '手動回転', '計測番号', '計測案内', '計測中', '計測失敗', '計測結果', '(旧)一覧', '手動一時停止', '冷却中', '充電完了待ち',
-    'スピード', 'スピード設定中', 'スピード測れず', '1本番号', '1本充電中', '1本結果'];
+    'スピード', 'スピード設定中', 'スピード測れず', '1本番号', '1本充電中', '1本結果', '起こしクール', '起こし充電中',
+    '40℃番号', '40℃2本番号', '40℃2本充電中', '40℃2本結果', '40℃結果', '40℃充電中'];
   bar.innerHTML = names.map((n, k) => `<button data-demo="${k}">${n}</button>`).join('') + '<button data-demo="cut">切断</button>';
   bar.addEventListener('click', (e) => {
     const k = e.target.dataset.demo;
