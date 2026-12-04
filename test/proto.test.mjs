@@ -104,6 +104,10 @@ test('画面は本体の段階に従う', () => {
   assert.equal(at(10), 'run');
   assert.equal(at(11), 'fail');
   assert.equal(at(12), 'result');
+  assert.equal(at(23), 'batCellNo');
+  assert.equal(at(24), 'batWakeNo');
+  assert.equal(at(25), 'batFinNo');   // 仕上げ 40℃(2本)の 1本目の番号・相手
+  assert.equal(PHASE.BAT_FINNO, 25);
   assert.equal(at(99), 'motBusy');   // 知らない段階は操作させない
   // 切れていても最後の状態の画面を出す(stale の印は app.js が出す)
   assert.equal(screenFor({ connected: false, status: { phase: 10 } }), 'run');
