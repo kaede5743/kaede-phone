@@ -11,6 +11,7 @@ body {
   font-size: 15px; line-height: 1.5;
   padding: 10px 16px calc(24px + env(safe-area-inset-bottom));
   max-width: 520px; margin: 0 auto; min-height: 100vh;
+  min-height: 100dvh;   /* Android Chrome の 100vh は下の帯を隠したときの高さで、下のボタンが帯の後ろに入る。見えている高さに合わせる */
   -webkit-tap-highlight-color: transparent;
 }
 button, input, select { font: inherit; color: inherit; }
@@ -25,7 +26,7 @@ button, input, select { font: inherit; color: inherit; }
 .banner { background: #4a3a12; color: #ffd98a; border-radius: 9px; padding: 8px 11px; font-size: 13px; margin: 6px 0; }
 .banner.bad { background: #4a1a18; color: #ffb0a8; }
 
-main { display: flex; flex-direction: column; gap: 10px; padding-top: 6px; min-height: calc(100vh - 90px); }
+main { display: flex; flex-direction: column; gap: 10px; padding-top: 6px; min-height: calc(100vh - 90px); min-height: calc(100dvh - 90px); }
 main.off .act { opacity: .4; pointer-events: none; }
 
 .state { font-size: 13px; font-weight: 700; border-radius: 7px; padding: 3px 10px; align-self: flex-start; background: #2c2d33; color: #d4d5da; }
