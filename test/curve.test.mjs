@@ -67,3 +67,20 @@ test('curveToast', () => {
   assert.equal(curveToast(0), '');
   assert.equal(curveToast(3), 'バッテリーラボに充電の形を 3 件送りました');
 });
+
+test('cc: 本体の形のファイルの行(x)を順に集め、cv 1 なら行のまま送る', () => {
+  const c = createStore().state.curve;
+  startCurve(c, DT);
+  const xs = ['H,7,2026-12-01 09:30:00,2000,17730,30', 'C,1,14000,13990,14010,2000,6,241,0'];
+  assert.equal(applyCurve(c, { d: DT, s: 0, x: xs }), true);
+  assert.equal(applyCurve(c, { d: DT, s: 5, x: ['R,0,14512,'] }), false);    // 抜け
+  assert.equal(applyCurve(c, { d: DT, s: 2, x: ['C,"1"'] }), false);         // 使えない行
+  assert.equal(applyCurve(c, { d: DT, s: 2, x: ['R,0,14512,', 'E,TIME'] }), true);
+  applyCurve(c, { d: DT, end: 1, ok: 1, n: 4, f: '/kaede/cellcv/20261201100000.csv', cv: 1 });
+  assert.equal(c.cv, 1);
+  assert.deepEqual(curveBody('k', c), { key: 'k', dt: DT, lines: [...xs, 'R,0,14512,', 'E,TIME'], file: '/kaede/cellcv/20261201100000.csv' });
+  startCurve(c, DT);
+  applyCurve(c, { d: DT, s: 0, x: xs });
+  applyCurve(c, { d: DT, end: 1, ok: 1, n: 3, cv: 1 });
+  assert.equal(curveBody('k', c), null);   // 数が合わない
+});

@@ -48,6 +48,12 @@ export function applyCurve(c, m) {
     c.why = typeof m.why === 'string' ? m.why : '';
     c.n = Number.isInteger(m.n) ? m.n : 0;
     c.file = typeof m.f === 'string' ? m.f : '';
+    c.cv = Number.isInteger(m.cv) ? m.cv : 0;
+    return true;
+  }
+  if (Array.isArray(m.x)) {   // 本体の充電の形のファイルの行(2026-12-13 から)
+    if (m.s !== c.lines.length || !m.x.every((l) => typeof l === 'string' && CURVE_LINE_RE.test(l))) return false;
+    c.lines.push(...m.x);
     return true;
   }
   if (!Array.isArray(m.r) || m.s !== c.rows.length) return false;   // 抜けた行があれば捨てる(終わりで n と合わない)
@@ -58,9 +64,12 @@ export function applyCurve(c, m) {
   return true;
 }
 
+// 本体の形のファイルの 1行(H/C/J/S/I/R/E、受け口と同じ決まり)
+export const CURVE_LINE_RE = /^[HCJSIRE],[0-9A-Z.,: -]{0,78}$/;
+
 // 集め始める
 export function startCurve(c, dt) {
-  c.dt = dt; c.rows = []; c.done = false; c.ok = false; c.why = ''; c.n = 0; c.file = '';
+  c.dt = dt; c.rows = []; c.lines = []; c.done = false; c.ok = false; c.why = ''; c.n = 0; c.file = ''; c.cv = 0;
 }
 
 // notify で分けて届いた文字を、改行ごとの行に戻す。改行が来ないまま max を超えたら次の改行まで捨てる
@@ -101,7 +110,7 @@ export function createStore() {
     cellPairs: { n: 0, rows: [], complete: false },   // ペアの候補(差の小さい順、先頭がおすすめ) {"t":"cp"}
     cellRecs: { n: 0, rows: [], complete: false },    // その電池の記録(新しい順、bat.cellrecs N) {"t":"ce"}
     // 充電の形(bat.cellcurve 日時 で本体が SD のログを 40点ずつ {"t":"cc"} で送る。最後に end:1)
-    curve: { dt: '', rows: [], done: false, ok: false, why: '', n: 0, file: '' },
+    curve: { dt: '', rows: [], lines: [], done: false, ok: false, why: '', n: 0, file: '', cv: 0 },
     measDetail: null,      // 計測の詳細 {"t":"md"}(最後に届いたもの。番号 no で今の結果のものか確かめる)
     versionOk: true,
   };

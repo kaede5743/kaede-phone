@@ -60,3 +60,10 @@ test('susText: 怪しい印の理由', async () => {
   assert.equal(susText(5), '上がり方が大きい・前回より高い');
   assert.equal(susText(undefined), '');
 });
+
+test('batLabRec: 深い記録の列(本体 2026-12-13 から)を送る', () => {
+  const r = batLabRec({ k: 3, no: 7, dt: '2026-12-13 20:00:00', ir: 82.8, why: 'PEAK', mah: 1800, sus: 0,
+    sec: 1520, v0: 1402, dp: 3.5, vm: 1773, ir1: 82.9, ir2: null, ir3: 83.1, t0: 24.1, cv: 1 });
+  assert.deepEqual(r, { no: 7, dt: '2026-12-13 20:00:00', mah: 1800, ir: 82.8, why: 'PEAK', sus: 0,
+    sec: 1520, v0: 1402, vm: 1773, cv: 1, dp: 3.5, ir1: 82.9, ir3: 83.1, t0: 24.1 });
+});
