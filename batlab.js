@@ -50,3 +50,27 @@ export function yearCommands(nos, years) {
     return Number.isInteger(v) && v >= 0 && v <= 99 ? `${n}|${v}` : `${n}|-`;
   });
 }
+
+// ===== 充電の形(本体の SD に残っている 1秒ごとのログ) =====
+// addBatteryLabRecords の返事 needCurve(形がまだ無い記録の日時)を、本体から bat.cellcurve で集めて送る
+export const BATLAB_CURVE_URL = 'https://asia-northeast1-kaede-race-maneger.cloudfunctions.net/addBatteryLabCurve';
+export const CURVE_PER_CONN = 10;   // 1回つないだあいだに集める数(1本あたり数秒)
+const CURVE_NONE = ['nolog', 'mah', 'norec'];   // もう聞かない理由(busy・sd はあとでもう一度)
+
+// 集め終わった形 {dt, rows, done, ok, why, n, file} を送る本文にする。送らない(あとでもう一度)ときは null
+export function curveBody(key, c) {
+  if (!c || !c.done || !DT_RE.test(c.dt || '')) return null;
+  if (!c.ok) return CURVE_NONE.includes(c.why) ? { key, dt: c.dt, none: c.why } : null;
+  if (!Array.isArray(c.rows) || c.rows.length === 0 || c.rows.length !== c.n) return null;   // 抜けがあった
+  return { key, dt: c.dt, rows: c.rows, file: c.file || '' };
+}
+
+// 返事の needCurve から、今回集める日時(CURVE_PER_CONN まで、もう試したものは除く)
+export function curveTodo(needCurve, tried) {
+  const t = tried instanceof Set ? tried : new Set();
+  return (Array.isArray(needCurve) ? needCurve : []).filter((d) => typeof d === 'string' && DT_RE.test(d) && !t.has(d)).slice(0, CURVE_PER_CONN);
+}
+
+export function curveToast(saved) {
+  return saved > 0 ? `バッテリーラボに充電の形を ${saved} 件送りました` : '';
+}
