@@ -17,6 +17,9 @@ export function batLabRec(r) {
   if (typeof r.why === 'string') out.why = r.why;
   // 始めの上がり方(mV)・乱れの回数・怪しい印(本体 2026-11-29 から。古い本体の行には無い)
   for (const f of ['jm', 'nz', 'sus']) if (Number.isInteger(r[f])) out[f] = r[f];
+  // 深い記録の列(本体 2026-12-13 から): かかった秒・始めの電圧・下がり・上限・3回の内部抵抗・始めの温度・形のファイル
+  for (const f of ['sec', 'v0', 'vm', 'cv']) if (Number.isInteger(r[f])) out[f] = r[f];
+  for (const f of ['dp', 'ir1', 'ir2', 'ir3', 't0']) if (typeof r[f] === 'number' && Number.isFinite(r[f])) out[f] = r[f];
   return out;
 }
 
@@ -61,6 +64,10 @@ const CURVE_NONE = ['nolog', 'mah', 'norec'];   // もう聞かない理由(busy
 export function curveBody(key, c) {
   if (!c || !c.done || !DT_RE.test(c.dt || '')) return null;
   if (!c.ok) return CURVE_NONE.includes(c.why) ? { key, dt: c.dt, none: c.why } : null;
+  if (c.cv === 1) {   // 本体の形のファイル: 行をそのまま
+    if (!Array.isArray(c.lines) || c.lines.length === 0 || c.lines.length !== c.n) return null;
+    return { key, dt: c.dt, lines: c.lines, file: c.file || '' };
+  }
   if (!Array.isArray(c.rows) || c.rows.length === 0 || c.rows.length !== c.n) return null;   // 抜けがあった
   return { key, dt: c.dt, rows: c.rows, file: c.file || '' };
 }

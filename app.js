@@ -516,12 +516,13 @@ async function syncBatLab() {
       send('bat.cellcurve', dt, true, null, () => { refused = true; });
       if (!await waitUntil(() => st.curve.done || refused || !batSyncOk(), 30000) || !batSyncOk()) return;
       if (refused) { batNeedCurve.forEach((d) => batCurveTried.add(d)); break; }
+      if (st.curve.why === 'busy') batCurveTried.delete(dt);   // 本体が休ませた電圧を取っている途中: あとでもう一度
       const body = curveBody(key, st.curve);
       if (!body) continue;
-      if (DEMO) { if (body.rows) curves++; continue; }
+      if (DEMO) { if (body.rows || body.lines) curves++; continue; }
       const res = await fetch(BATLAB_CURVE_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       if (!res.ok) continue;
-      if ((await res.json()).saved && body.rows) curves++;
+      if ((await res.json()).saved && (body.rows || body.lines)) curves++;
     }
     done = true;
   } catch (e) {
