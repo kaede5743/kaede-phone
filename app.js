@@ -1,8 +1,8 @@
 // KaedeSystem をスマホから操作するページ。本体の状態を映すだけで、操作できるかは本体が決める
 import { createChargeWatch, chargeEvent } from './notify.js';
 import { FIN_PRESET1, FIN_PRESET2, finReasonText, finJudge, finForecastText, finShort, finSensorText, finRunText, finTitle } from './fin.js';
-import { BATLAB_URL, BATLAB_YEARS_URL, batLabBodies, batLabToast, yearCommands, susText } from './batlab.js';
-import { LineBuffer, createStore, screenFor, buildCommand, textArgOk, REJECT_TEXT, PHASE, GEARS_X10, TIRE_X10_MIN, TIRE_X10_MAX, speedKmh } from './proto.js';
+import { BATLAB_URL, BATLAB_YEARS_URL, BATLAB_CURVE_URL, batLabBodies, batLabToast, yearCommands, susText, curveBody, curveTodo, curveToast } from './batlab.js';
+import { LineBuffer, createStore, startCurve, screenFor, buildCommand, textArgOk, REJECT_TEXT, PHASE, GEARS_X10, TIRE_X10_MIN, TIRE_X10_MAX, speedKmh } from './proto.js';
 import { esc, num, unitListHtml, unitDetailHtml, measResultHtml, measDetailHtml, measLabBody, refCommandText, canResend, queueLabBody, labCodeOf, backfillToast, clockText } from './select.js';
 
 const SVC = '5f3a9c10-7d2e-4b8a-9e61-2c4d8f0a1b01';
@@ -423,6 +423,8 @@ async function syncDeleted(s) {
 const BAT_SYNC_PHASES = [PHASE.BAT_READY, PHASE.BAT_RESULT];
 const BAT_PENDING_STORE = 'kaede_phone_batlab_pending';
 let batSweptConn = false;    // このつなぎで全部の電池を見直したか(つなぎ直したら戻す)
+let batNeedCurve = [];       // 受け口の返事 needCurve(充電の形がまだ無い記録の日時)
+let batCurveTried = new Set();   // このつなぎで集めようとした日時(つなぎ直したら戻す)
 let batWantSync = false;
 let batSyncBusy = false;
 let batPrevPhase = -1;
@@ -459,11 +461,12 @@ async function batSendCell(key, no) {
   if (!await waitUntil(() => st.cellRecs.complete || !batSyncOk(), 8000) || !batSyncOk()) return null;
   let added = 0, moved = 0;
   for (const body of batLabBodies(key, st.cellRecs.rows)) {
-    if (DEMO) { added += body.recs.length; continue; }
+    if (DEMO) { added += body.recs.length; batNeedCurve = body.recs.slice(0, 2).map((r) => r.dt); continue; }
     const res = await fetch(BATLAB_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     if (!res.ok) { if (res.status === 403) toast('バッテリーラボ: 送信キーが違います'); return null; }
     const j = await res.json();
     added += j.added || 0; moved += j.moved || 0;
+    if (Array.isArray(j.needCurve)) batNeedCurve = j.needCurve;
   }
   return { added, moved };
 }
@@ -472,7 +475,7 @@ async function syncBatLab() {
   batWantSync = false;
   if (!key) { batSweptConn = true; setBatPending([]); return; }
   batSyncBusy = true;
-  let added = 0, moved = 0, done = false;
+  let added = 0, moved = 0, curves = 0, done = false;
   try {
     await sleep(1000);   // 結果の画面に入った直後は本体が記録を書いている
     if (!batSyncOk()) return;
@@ -505,12 +508,27 @@ async function syncBatLab() {
       for (const t of yearCommands(nos, years)) send('cell.year', t, true);
       batSweptConn = true;
     }
+    // 3) 充電の形がまだ無い記録を、本体の SD のログから集めて送る(古い本体は断るので、このつなぎではやめる)
+    for (const dt of curveTodo(batNeedCurve, batCurveTried)) {
+      batCurveTried.add(dt);
+      startCurve(st.curve, dt);
+      let refused = false;
+      send('bat.cellcurve', dt, true, null, () => { refused = true; });
+      if (!await waitUntil(() => st.curve.done || refused || !batSyncOk(), 30000) || !batSyncOk()) return;
+      if (refused) { batNeedCurve.forEach((d) => batCurveTried.add(d)); break; }
+      const body = curveBody(key, st.curve);
+      if (!body) continue;
+      if (DEMO) { if (body.rows) curves++; continue; }
+      const res = await fetch(BATLAB_CURVE_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      if (!res.ok) continue;
+      if ((await res.json()).saved && body.rows) curves++;
+    }
     done = true;
   } catch (e) {
     console.warn('バッテリーラボへ送れませんでした', e);
   } finally {
     batSyncBusy = false;
-    const text = batLabToast(added, moved);
+    const text = [batLabToast(added, moved), curveToast(curves)].filter(Boolean).join(' / ');
     if (text) toast(text);
     if (!done && st.connected) batWantSync = true;   // 途中でやめた回は、次に送れるときに続きから送る
   }
@@ -1230,7 +1248,7 @@ function render() {
 }
 let wasConnected = false;
 store.onChange = () => {
-  if (st.connected !== wasConnected) { wasConnected = st.connected; delFetchedFor = ''; refSentFor = {}; batSweptConn = false; batPrevPhase = -1; }   // つなぎ直したら受け取り直す
+  if (st.connected !== wasConnected) { wasConnected = st.connected; delFetchedFor = ''; refSentFor = {}; batSweptConn = false; batNeedCurve = []; batCurveTried = new Set(); batPrevPhase = -1; }   // つなぎ直したら受け取り直す
   render();
   const ev = chargeEvent(chargeWatch, st.status);
   if (ev) fireNotice(ev);
@@ -1608,6 +1626,14 @@ const demo = {
       { k: 2, dt: '2026-11-24 12:10:03', no, ir: null, why: 'VMAX', mah: 18 }];
     rows.forEach((r, i) => store.apply(JSON.stringify({ t: 'ce', i, n: rows.length, ...r })));
   },
+  // 充電の形(見本): 1本目は 120点を 3行で、2本目はログが無い
+  cellCurve(dt) {
+    if (demo.curveN++ % 2 === 1) { store.apply(JSON.stringify({ t: 'cc', d: dt, end: 1, ok: 0, n: 0, why: 'nolog' })); return; }
+    const rows = Array.from({ length: 120 }, (_, t) => [t * 10, 1400 + Math.round(t * 0.8), 2000, t * 55, 250 + Math.round(t / 4)]);
+    for (let s = 0; s < rows.length; s += 40) store.apply(JSON.stringify({ t: 'cc', d: dt, s, r: rows.slice(s, s + 40) }));
+    store.apply(JSON.stringify({ t: 'cc', d: dt, end: 1, ok: 1, n: rows.length, f: '/kaede/20261125_190000.csv' }));
+  },
+  curveN: 0,
   detail() {
     store.apply(JSON.stringify({ t: 'md', no: 13, l23: [13420, 1.85, 2.30], l: [16340, 2.30, 2.56], h: [15300, 2.95, 2.49],
       nl: [41200, 0.42, 3.00], lcv: 0.008, hcv: 0.011, ps: [100, 50, 50, 100], wf: 0 }));
@@ -1646,6 +1672,7 @@ function demoCommand(id, op, arg) {
     if (op === 'bat.fingo') { demo.fms = 0; demo.show(34); return; }
     if (op === 'bat.cells') demo.cells();
     if (op === 'bat.cellrecs') demo.cellRecs(arg);
+    if (op === 'bat.cellcurve') demo.cellCurve(arg);
     // 電池起こし(見本): 選ぶとクール選択、クールを押すと充電中の表示
     if (op === 'bat.preset' && arg === PRESETS.length + 2) {
       demo.show(30);

@@ -39,6 +39,30 @@ export const REJECT_TEXT = Object.freeze({
   busy: '本体で操作中です',
 });
 
+// 充電の形の 1行を足す。行は [秒, mV, mA, 0.1mAh, 0.1℃ | null]
+export function applyCurve(c, m) {
+  if (typeof m.d !== 'string' || m.d !== c.dt || c.done) return false;
+  if (m.end === 1) {
+    c.done = true;
+    c.ok = m.ok === 1;
+    c.why = typeof m.why === 'string' ? m.why : '';
+    c.n = Number.isInteger(m.n) ? m.n : 0;
+    c.file = typeof m.f === 'string' ? m.f : '';
+    return true;
+  }
+  if (!Array.isArray(m.r) || m.s !== c.rows.length) return false;   // 抜けた行があれば捨てる(終わりで n と合わない)
+  for (const r of m.r) {
+    if (!Array.isArray(r) || r.length !== 5 || !r.slice(0, 4).every(Number.isInteger) || !(r[4] === null || Number.isInteger(r[4]))) return false;
+  }
+  c.rows.push(...m.r);
+  return true;
+}
+
+// 集め始める
+export function startCurve(c, dt) {
+  c.dt = dt; c.rows = []; c.done = false; c.ok = false; c.why = ''; c.n = 0; c.file = '';
+}
+
 // notify で分けて届いた文字を、改行ごとの行に戻す。改行が来ないまま max を超えたら次の改行まで捨てる
 export class LineBuffer {
   constructor(max = 4096) {
@@ -76,6 +100,8 @@ export function createStore() {
     cells: { n: 0, rows: [], complete: false },   // 電池の記録(満充電(1本)、番号順) {"t":"cr"}
     cellPairs: { n: 0, rows: [], complete: false },   // ペアの候補(差の小さい順、先頭がおすすめ) {"t":"cp"}
     cellRecs: { n: 0, rows: [], complete: false },    // その電池の記録(新しい順、bat.cellrecs N) {"t":"ce"}
+    // 充電の形(bat.cellcurve 日時 で本体が SD のログを 40点ずつ {"t":"cc"} で送る。最後に end:1)
+    curve: { dt: '', rows: [], done: false, ok: false, why: '', n: 0, file: '' },
     measDetail: null,      // 計測の詳細 {"t":"md"}(最後に届いたもの。番号 no で今の結果のものか確かめる)
     versionOk: true,
   };
@@ -118,6 +144,9 @@ export function createStore() {
           break;
         case 'ce':   // その電池の記録の 1行(k と dt で行を見分けて cell.renum / cell.del)
           if (!applyUnit(state.cellRecs, m)) return false;
+          break;
+        case 'cc':   // 充電の形の一部か終わり。今集めている日時のものだけ
+          if (!applyCurve(state.curve, m)) return false;
           break;
         case 'md':   // 計測の詳細(結果の画面に入ったときと sel.detail のとき)
           if (typeof m.no !== 'number') return false;
