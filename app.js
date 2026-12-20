@@ -568,6 +568,11 @@ const SCREENS = {
       <div class="big"><span data-k="v"></span><small>V</small></div>
       <p class="note">電池の電圧(目標は下のボタンで選びます)</p>
       <div class="chips">${chips}</div>
+      <div class="chips">
+        <button class="chip act" data-cmd="bat.fine" data-arg="-1">-0.01V</button>
+        <button class="chip act" data-cmd="bat.fine" data-arg="1">+0.01V</button>
+      </div>
+      <p class="note">目標 <span data-k="preset"></span>(上の段を選んでから ±0.01V で微調整できます)</p>
       <p class="note" data-k="cellNote" hidden>片側にダミー電池を入れて、電池を 1本つないでください。つなぐと番号を聞きます。</p>
       <p class="note" data-k="finNote1" hidden>仕上げ40℃(1本): 走った直後の電池を満タンで止め、止めたあとの最高が 40℃ になるようにします。片側にダミー電池を入れて 1本つなぐと番号を聞きます。温度センサーを電池に向けてください。</p>
       <p class="note" data-k="finNote2" hidden>仕上げ40℃(2本): いつも同じ 2本セットを、ホルダーに入れたまま仕上げます。つなぐと 1本目の番号を聞き、相手とセンサー側を出します。</p>
@@ -613,6 +618,8 @@ const SCREENS = {
   batResult() {
     return `<span class="state">結果</span>
       <p class="say">充電が終わりました</p>
+      <div class="big"><span data-k="v"></span><small>V</small></div>
+      <p class="note">現在の電圧(自然放電でどれだけ下がったか見えます)</p>
       <div class="grid">
         <div class="cell"><b data-k="mah"></b><span>充電量 mAh</span></div>
         <div class="cell"><b data-k="elapsed"></b><span>かかった時間</span></div>
