@@ -1503,6 +1503,16 @@ view.addEventListener('click', async (e) => {
   }
 });
 
+// 番号の欄は、1文字でも触ったら本体の番号で上書きしない(消した数字が復活しないように)。
+// change は欄を離れるまで来ないので、input の時点で「書きかえた」ことにする
+view.addEventListener('input', (e) => {
+  const f = e.target.dataset && e.target.dataset.f;
+  if (f === 'cellNo') cellNoEdited = true;
+  else if (f === 'finNo') finNoEdited = true;
+  else if (f === 'finMate') finMateEdited = true;
+  else if (f === 'resNo') resNoEdited = true;
+});
+
 // 設定の欄: 決めたとき(change)に送る。値の範囲は本体が見る
 view.addEventListener('change', (e) => {
   const el = e.target;
