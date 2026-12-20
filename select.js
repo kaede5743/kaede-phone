@@ -64,7 +64,7 @@ export function measResultHtml(s) {
     saved = `<p class="note ${cls}">${esc(UPLOAD_TEXT[s.mup] || '')}</p>`;
   }
   const drop = pos(s.ml) && pos(s.mh) ? `${Math.round((s.mh / s.ml) * 100)}%` : '—';
-  // 総合(速さ 50・粘り 20・効率 20・安定性 10、基準に対する個体ごとの点)の順位と点。値は本体が出したもの
+  // 総合(負荷L 30・負荷H 40・効率 20・安定性 10、機種の中央値が基準)の順位と点。値は本体が出したもの
   const hasBal = s.mbrank > 0 && typeof s.mscore === 'number';
   const brank = hasBal ? `${s.mbrank}<small> 位 / ${s.mtotal} 本</small>` : '—';
   const bscore = typeof s.mscore === 'number' ? `${s.mscore} 点` : '—';
@@ -73,7 +73,7 @@ export function measResultHtml(s) {
   return `${note}<p class="h">${s.sel_no} 番</p>
     <div class="grid">
       <div class="cell"><b>${brank}</b><span>総合(SD の記録の中で)</span></div>
-      <div class="cell"><b>${bscore}</b><span>総合点(速さ・粘り・効率・安定性)</span></div>
+      <div class="cell"><b>${bscore}</b><span>総合点(負荷L・負荷H・効率・安定性)</span></div>
     </div>${rrank}
     <div class="grid">
       <div class="cell"><b>${num(s.mload)}</b><span>負荷時回転数 rpm(L と H の平均)</span></div>
@@ -96,21 +96,22 @@ export function measWarnText(wf) {
 // 安定性(本体の measGrade と同じ境目: 〇 1% 未満・△ 3% 未満・×)
 const grade = (cv) => (!pos(cv) ? '' : cv < 0.01 ? '<span class="up">〇</span>' : cv < 0.03 ? '△' : '<span class="warn">×</span>');
 
-// 総合点の基準(受け口の refs: 速さ・効率の 0 点と満点)を本体へ送る文字 "14000|18000|2000|3000"。
-// 本体(measRefOk)と同じ範囲のものだけ。無い・不正なら ''(本体の基準を消す)
+// 総合点の基準(受け口の refs: 負荷L・負荷H・効率の中央値×2)を本体へ送る文字 "33707|30293|4649"。
+// 本体(measRefOk)と同じ範囲のものだけ。項目ごとに 0 は「その項目の基準が無い」。無い・不正なら ''(本体の基準を消す)
 export function refCommandText(r) {
   if (!r || typeof r !== 'object') return '';
-  const int = (v, max) => (typeof v === 'number' && Number.isFinite(v) && v >= 1 && v <= max ? Math.round(v) : null);
-  const a = [int(r.rpmLo, 200000), int(r.rpmHi, 200000), int(r.effLo, 65535), int(r.effHi, 65535)];
-  if (a.some((v) => v === null) || a[0] >= a[1] || a[2] >= a[3]) return '';
+  const int = (v, max) => (v === 0 ? 0
+    : (typeof v === 'number' && Number.isFinite(v) && v >= 2 && v <= max ? Math.round(v) : null));
+  const a = [int(r.medL2, 400000), int(r.medH2, 400000), int(r.medEff2, 131070)];
+  if (a.some((v) => v === null) || a.every((v) => v === 0)) return '';
   return a.join('|');
 }
 
-// 総合点の項目ごとの点(本体の詳細 ps: 速さ・粘り・効率・安定性 0〜100)。無ければ出さない
+// 総合点の項目ごとの点(本体の詳細 ps: 負荷L・負荷H・効率・安定性 0〜100)。無ければ出さない
 function partsHtml(ps) {
   if (!Array.isArray(ps) || !ps.every((x) => typeof x === 'number')) return '';
   const [a, b, c, e] = ps;
-  return `<p class="note">総合点の内訳(基準に対する点): 速さ ${a}・粘り ${b}・効率 ${c}・安定 ${e}</p>`;
+  return `<p class="note">総合点の内訳(機種の中央値に対する点): 負荷L ${a}・負荷H ${b}・効率 ${c}・安定 ${e}</p>`;
 }
 
 // 詳細: 段ごとの電圧・電流・回転数、伸び(rpm/V)・落ち率、消費電力、「？」の理由
