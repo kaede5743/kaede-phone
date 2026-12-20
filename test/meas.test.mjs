@@ -37,21 +37,22 @@ test('結果: 総合の順位と点を大きく、回転数の順位を小さく
 });
 
 test('総合点の基準を本体へ送る文字(sel.ref)', () => {
-  assert.equal(refCommandText({ rpmLo: 14000, rpmHi: 18000, effLo: 2000, effHi: 3000 }), '14000|18000|2000|3000');
+  assert.equal(refCommandText({ medL2: 33707, medH2: 30293, medEff2: 4649 }), '33707|30293|4649');
   assert.equal(refCommandText(null), '');
-  assert.equal(refCommandText({ rpmLo: 18000, rpmHi: 14000, effLo: 2000, effHi: 3000 }), '');   // 0 点 ≥ 満点
-  assert.equal(refCommandText({ rpmLo: 14000, rpmHi: 18000, effLo: 2000 }), '');                // 足りない
-  assert.equal(refCommandText({ rpmLo: 14000.4, rpmHi: 18000, effLo: 2000, effHi: 3000 }), '14000|18000|2000|3000');
+  assert.equal(refCommandText({ medL2: 32000, medH2: 0, medEff2: 0 }), '32000|0|0');   // 項目ごとに基準なしは可
+  assert.equal(refCommandText({ medL2: 0, medH2: 0, medEff2: 0 }), '');                 // 全部なしは消す
+  assert.equal(refCommandText({ rpmLo: 14000, rpmHi: 18000, effLo: 2000, effHi: 3000 }), '');   // 旧形式は送らない
+  assert.equal(refCommandText({ medL2: 999999, medH2: 30293, medEff2: 4649 }), '');      // 範囲外
 });
 
 test('詳細: 総合点の項目ごとの点。無ければ出さない', () => {
   const h = measDetailHtml({ ...d, ps: [100, 50, 50, 100] });
-  assert.match(h, /速さ 100/);
-  assert.match(h, /粘り 50/);
+  assert.match(h, /負荷L 100/);
+  assert.match(h, /負荷H 50/);
   assert.match(h, /効率 50/);
   assert.match(h, /安定 100/);
-  assert.doesNotMatch(measDetailHtml(d), /速さ \d/);
-  assert.doesNotMatch(measDetailHtml({ ...d, ps: [null, null, null, null] }), /速さ \d/);
+  assert.doesNotMatch(measDetailHtml(d), /負荷L \d/);
+  assert.doesNotMatch(measDetailHtml({ ...d, ps: [null, null, null, null] }), /負荷L \d/);
 });
 
 test('詳細: 段ごとの値・伸び・電力・安定性・「？」', () => {
