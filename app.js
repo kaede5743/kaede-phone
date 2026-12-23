@@ -1,5 +1,5 @@
 // KaedeSystem をスマホから操作するページ。本体の状態を映すだけで、操作できるかは本体が決める
-import { createChargeWatch, chargeEvent } from './notify.js';
+import { createChargeWatch, chargeEvent, restLeft } from './notify.js';
 import { FIN_PRESET1, FIN_PRESET2, finReasonText, finJudge, finForecastText, finShort, finSensorText, finRunText, finTitle } from './fin.js';
 import { BATLAB_URL, BATLAB_YEARS_URL, BATLAB_CURVE_URL, batLabBodies, batLabToast, yearCommands, susText, curveBody, curveTodo, curveToast } from './batlab.js';
 import { LineBuffer, createStore, startCurve, screenFor, buildCommand, textArgOk, REJECT_TEXT, PHASE, GEARS_X10, TIRE_X10_MIN, TIRE_X10_MAX, speedKmh } from './proto.js';
@@ -220,7 +220,7 @@ let wakeLock = null, wakeAsking = false;
 async function updateWakeLock() {
   const s = st.status;
   const want = notifyOn() && st.connected && !!s && document.visibilityState === 'visible'
-    && (s.phase === PHASE.BAT_RUN || s.phase === PHASE.BAT_COUNTDOWN);
+    && (s.phase === PHASE.BAT_RUN || s.phase === PHASE.BAT_COUNTDOWN || restLeft(s) !== null);
   if (want && !wakeLock && !wakeAsking && 'wakeLock' in navigator) {
     wakeAsking = true;
     try {
@@ -617,7 +617,11 @@ const SCREENS = {
   },
   batResult() {
     return `<span class="state">結果</span>
-      <p class="say">充電が終わりました</p>
+      <p class="say" data-k="resTitle">充電が終わりました</p>
+      <div data-k="restBox" hidden>
+        <div class="big rest"><span data-k="restLeft"></span></div>
+        <p class="note">電池を休ませて電圧を測っています。0:00 になるまで外さないでください</p>
+      </div>
       <div class="big"><span data-k="v"></span><small>V</small></div>
       <p class="note">現在の電圧(自然放電でどれだけ下がったか見えます)</p>
       <div class="grid">
@@ -632,7 +636,10 @@ const SCREENS = {
           <button class="chip act" data-act="resRenum">直す</button></span></label>
         <button class="btn sub act" data-act="resDel">この記録を消す</button>
       </div>
-      <div class="bottom"><button class="btn go act" data-cmd="close">閉じる</button></div>`;
+      <div class="bottom">
+        <button class="btn go act" data-k="resClose" data-cmd="close">閉じる</button>
+        <button class="btn stop act" data-k="restQuit" data-long="close" hidden><span>長押しで途中でやめる</span></button>
+      </div>`;
   },
   batWakeNo() {
     // 電池起こし: クールを選んで始める(本体の A / C と決定と同じ)
@@ -1301,6 +1308,17 @@ function renderStage2(scr, s) {
     setK('notify', notifyLabel());
   }
   if (scr === 'batRun') view.querySelector('[data-k="bdoneBox"]').hidden = !s.bdone;
+  if (scr === 'batResult') {
+    // 満充電(1本): 2分たつまで外さない(本体の結果画面と同じ残り時間)。その間は「閉じる」を長押しにする
+    const left = restLeft(s);
+    setK('resTitle', left !== null ? 'まだ外さないで'
+      : s.rest_end === 1 ? '測定が終わりました。外してOK'
+      : s.rest_end === 2 ? '2分たつ前に外しました' : '充電が終わりました');
+    if (left !== null) setK('restLeft', mmss(left));
+    view.querySelector('[data-k="restBox"]').hidden = left === null;
+    view.querySelector('[data-k="restQuit"]').hidden = left === null;
+    view.querySelector('[data-k="resClose"]').hidden = left !== null;
+  }
   if (scr === 'run') {
     const b = view.querySelector('[data-k="skipBtn"]');
     b.hidden = !s.skip;
@@ -1597,6 +1615,10 @@ const demo = {
         fc_peak: 1.8352, fc_drop: 1.4, fc_dmv: 3, fc_vmax: 1.86 },
       29: { phase: 4, label: 'RESULT', mah: 310, elapsed_s: 560, cell: 1, cell_ir: 42.5, cell_temp: 31.2, partner: 3, partner_d: 2,
         cell_del: 0, cell_k: 12, cell_dt: '2026-11-25 19:30:12' },
+      // 満充電(1本)のあと休ませている間 / 2分たった / たつ前に外した
+      38: { phase: 4, label: 'RESULT', v: 1.52, mah: 96, elapsed_s: 182, cell: 1, cell_no: 1, cell_ir: 81.6, cell_temp: 16.8, rest_s: 83 },
+      39: { phase: 4, label: 'RESULT', v: 1.49, mah: 96, elapsed_s: 182, cell: 1, cell_no: 1, cell_ir: 81.6, cell_temp: 16.8, rest_end: 1 },
+      40: { phase: 4, label: 'RESULT', v: 0.81, mah: 96, elapsed_s: 182, cell: 1, cell_no: 1, cell_ir: 81.6, cell_temp: 16.8, rest_end: 2 },
       // 電池起こし(4本): クール選択 / 充電中
       30: { phase: 24, label: 'READY', v: 4.92, wake: 1, wk_c: 2 },
       31: { phase: 3, label: 'WAKE', v: 6.21, i: 4.0, mah: 160, elapsed_s: 140, wake: 1, wk_c: 2, wk_s: 2, wk_got: 40, wk_tgt: 100, wk_a: 4, wk_rest: 0 },
@@ -1725,7 +1747,7 @@ function startDemo() {
   const names = ['選択', '電池待機', '数え中', '充電中', '充電結果', 'エラー', 'モーター', '本体操作', '本体運転', '案内', '慣らし中', '失敗', '結果',
     '手動', '手動回転', '計測番号', '計測案内', '計測中', '計測失敗', '計測結果', '(旧)一覧', '手動一時停止', '冷却中', '充電完了待ち',
     'スピード', 'スピード設定中', 'スピード測れず', '1本番号', '1本充電中', '1本結果', '起こしクール', '起こし充電中',
-    '40℃番号', '40℃2本番号', '40℃2本充電中', '40℃2本結果', '40℃結果', '40℃充電中'];
+    '40℃番号', '40℃2本番号', '40℃2本充電中', '40℃2本結果', '40℃結果', '40℃充電中', '1本休ませ中', '1本外してOK', '1本早外し'];
   bar.innerHTML = names.map((n, k) => `<button data-demo="${k}">${n}</button>`).join('') + '<button data-demo="cut">切断</button>';
   bar.addEventListener('click', (e) => {
     const k = e.target.dataset.demo;

@@ -36,6 +36,7 @@ main.off .act { opacity: .4; pointer-events: none; }
 .note { font-size: 13px; color: var(--sub); margin: 0; }
 .note.warn { color: var(--warn); }
 .big { font-size: 44px; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.big.rest { color: var(--warn); font-size: 64px; }
 .big small { font-size: 16px; font-weight: 600; color: var(--sub); margin-left: 4px; }
 .say { font-size: 26px; font-weight: 800; line-height: 1.35; margin: 12px 0; overflow-wrap: anywhere; }
 

@@ -74,6 +74,45 @@ test('切れている間に終わった回は、つなぎ直して結果を受�
   assert.equal(chargeEvent(w, { phase: PHASE.BAT_RESULT, full: 1, mah: 120 }).kind, 'full');
 });
 
+test('満充電(1本): 休ませている間は「外さないで」、2分たったら「外してOK」を 1回だけ', () => {
+  const w = createChargeWatch();
+  const res = (o = {}) => ({ phase: PHASE.BAT_RESULT, cell: 1, cell_no: 7, mah: 58, elapsed_s: 172, ...o });
+  chargeEvent(w, { phase: PHASE.BAT_CELLNO });
+  chargeEvent(w, run({ cell: 1, cell_no: 7 }));
+  const full = chargeEvent(w, res({ rest_s: 118 }));
+  assert.equal(full.kind, 'full');
+  assert.match(full.body, /まだ外さないで/);
+  assert.equal(chargeEvent(w, res({ rest_s: 1 })), null);
+  assert.equal(chargeEvent(w, res({ rest_s: 0 })), null);
+  const ok = chargeEvent(w, res({ rest_end: 1 }));
+  assert.equal(ok.kind, 'done');
+  assert.equal(ok.title, '外してOK');
+  assert.match(ok.body, /No\.7/);
+  assert.equal(chargeEvent(w, res({ rest_end: 1 })), null);
+});
+
+test('満充電(1本): 2分たつ前に外したら知らせる。途中で閉じたときは何もしない', () => {
+  const res = (o = {}) => ({ phase: PHASE.BAT_RESULT, cell: 1, cell_no: 7, ...o });
+  const w = createChargeWatch();
+  chargeEvent(w, { phase: PHASE.BAT_CELLNO });
+  chargeEvent(w, run({ cell: 1, cell_no: 7 }));
+  chargeEvent(w, res({ rest_s: 80 }));
+  assert.equal(chargeEvent(w, res({ rest_end: 2 })).kind, 'error');
+  const w2 = createChargeWatch();
+  chargeEvent(w2, { phase: PHASE.BAT_CELLNO });
+  chargeEvent(w2, res({ rest_s: 80 }));
+  assert.equal(chargeEvent(w2, { phase: PHASE.BAT_READY }), null);
+  assert.equal(chargeEvent(w2, res({ rest_end: 1 })), null);   // 前の回の残りで鳴らさない
+});
+
+test('休ませている途中でつないでも、2分たったら知らせる。もう終わっていたら知らせない', () => {
+  const w = createChargeWatch();
+  assert.equal(chargeEvent(w, { phase: PHASE.BAT_RESULT, cell: 1, cell_no: 7, rest_s: 40 }), null);
+  assert.equal(chargeEvent(w, { phase: PHASE.BAT_RESULT, cell: 1, cell_no: 7, rest_end: 1 }).title, '外してOK');
+  const w2 = createChargeWatch();
+  assert.equal(chargeEvent(w2, { phase: PHASE.BAT_RESULT, cell: 1, cell_no: 7, rest_end: 1 }), null);
+});
+
 test('状態がないときやモーターの画面では何もしない', () => {
   const w = createChargeWatch();
   assert.equal(chargeEvent(w, null), null);
